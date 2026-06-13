@@ -1,0 +1,2 @@
+# loyaltycardstamp
+loyaltycard
