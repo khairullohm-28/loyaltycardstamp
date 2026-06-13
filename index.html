@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Loyalty Scanner - Klikka Photobooth</title>
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f4f9; padding: 20px; max-width: 500px; margin: 0 auto; text-align: center; }
+        h1 { color: #333; font-size: 24px; margin-bottom: 5px; }
+        .subtitle { color: #666; margin-bottom: 20px; font-size: 14px; }
+        #reader { width: 100%; border-radius: 10px; overflow: hidden; margin-bottom: 20px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); background: #fff;}
+        .card { background: white; padding: 20px; border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); display: none; margin-bottom: 20px;}
+        input { width: 90%; padding: 12px; margin: 8px 0; border: 1px solid #ccc; border-radius: 5px; box-sizing: border-box;}
+        button { background: #000; color: #fff; border: none; padding: 12px 20px; width: 100%; border-radius: 5px; cursor: pointer; font-weight: bold; font-size: 16px; margin-top: 10px;}
+        button:hover { background: #333; }
+        .btn-cancel { background: #e0e0e0; color: #333; }
+        .btn-cancel:hover { background: #ccc; }
+        .stamp-count { font-size: 36px; font-weight: bold; color: #d32f2f; margin: 15px 0; }
+        .reward-alert { background: #ffeb3b; padding: 12px; border-radius: 5px; font-weight: bold; display: none; color: #333; font-size: 18px; margin-bottom: 15px;}
+        .loading { font-weight: bold; color: #0066cc; display: none; margin: 10px 0;}
+    </style>
+</head>
+<body>
+
+    <h1>Scanner Kasir</h1>
+    <div class="subtitle">Klikka Photobooth Loyalty Program</div>
+    
+    <div id="reader"></div>
+    <div id="loadingText" class="loading">⏳ Memproses data... mohon tunggu.</div>
+
+    <div id="registerForm" class="card">
+        <h3 style="color: #2e7d32;">✨ Kartu Baru!</h3>
+        <p>ID Kartu: <strong id="newBarcodeData"></strong></p>
+        <p style="font-size: 12px; color: #666;">Daftarkan pelanggan ini ke database</p>
+        <input type="text" id="inputNama" placeholder="Nama Lengkap" required>
+        <input type="number" id="inputWA" placeholder="Nomor WhatsApp (Cth: 0812...)" required>
+        <button onclick="registerMember()">Simpan & Beri 1 Stamp</button>
+        <button class="btn-cancel" onclick="resetScanner()">Batal</button>
+    </div>
+
+    <div id="memberInfo" class="card">
+        <h3 id="displayName" style="margin-bottom: 5px; font-size: 22px;">Nama Member</h3>
+        <p style="margin-top: 0; color: #666;">WA: <span id="displayWA"></span></p>
+        
+        <div class="stamp-count"><span id="displayStamp">0</span> / 8</div>
+        
+        <div id="rewardAlert" class="reward-alert">🎉 Berikan: <span id="rewardType"></span></div>
+        
+        <button id="btnAddStamp" onclick="addStamp()">+1 Stamp</button>
+        <button class="btn-cancel" onclick="resetScanner()">Scan Kartu Lain</button>
+    </div>
+
+    <script>
+        // MASUKKAN URL DEPLOYMENT BARU APPS SCRIPT ANDA DI SINI
+        const API_URL = "https://script.google.com/macros/s/AKfycbzPrGPMzlIR70xuteghD-j2iKf3SSMEEQmX7C9K0aF3F8_ddq9_FBTlvPX-rhKCpwmQ/exec"; 
+        
+        let html5QrcodeScanner;
+        let currentScanResult = "";
+
+        // Menyalakan Kamera
+        function startScanner() {
+            html5QrcodeScanner = new Html5QrcodeScanner("reader", { fps: 10, qrbox: {width: 250, height: 250} }, false);
+            html5QrcodeScanner.render(onScanSuccess, onScanFailure);
+        }
+
+        function onScanSuccess(decodedText, decodedResult) {
+            html5QrcodeScanner.clear(); // Matikan kamera agar tidak scan double
+            currentScanResult = decodedText;
+            document.getElementById('loadingText').style.display = 'block';
+
+            // Kirim barcode ke Apps Script
+            fetchData({ action: "scan", barcode: currentScanResult }, handleScanResult);
+        }
+
+        function onScanFailure(error) {
+            // Biarkan kosong, berjalan otomatis saat mencari QR
+        }
+
+        // Respon dari Spreadsheet
+        function handleScanResult(response) {
+            document.getElementById('loadingText').style.display = 'none';
+            
+            if (response.status === "NOT_REGISTERED" || response.status === "NOT_FOUND") {
+                // Barcode belum ada namanya
+                document.getElementById('newBarcodeData').innerText = currentScanResult;
+                document.getElementById('registerForm').style.display = 'block';
+            } else if (response.status === "FOUND") {
+                // Barcode sudah terdaftar
+                showMemberInfo(response.data);
+            }
+        }
+
+        function registerMember() {
+            let nama = document.getElementById('inputNama').value;
+            let wa = document.getElementById('inputWA').value;
+            
+            if(!nama || !wa) return alert("Nama dan WA wajib diisi!");
+            
+            document.getElementById('registerForm').style.display = 'none';
+            document.getElementById('loadingText').style.display = 'block';
+
+            fetchData({ action: "register", barcode: currentScanResult, nama: nama, wa: wa }, (res) => {
+                document.getElementById('loadingText').style.display = 'none';
+                if(res.status === "SUCCESS") showMemberInfo(res.data);
+                else alert(res.data); // Tampilkan pesan error jika ada
+            });
+        }
+
+        function addStamp() {
+            document.getElementById('memberInfo').style.display = 'none';
+            document.getElementById('loadingText').style.display = 'block';
+
+            fetchData({ action: "addStamp", barcode: currentScanResult }, (res) => {
+                document.getElementById('loadingText').style.display = 'none';
+                if(res.status === "SUCCESS") {
+                    showMemberInfo(res.data);
+                } else if (res.status === "MAX_STAMP") {
+                    alert("Pelanggan ini sudah berada di level VIP (8 Stamp)!");
+                    showMemberInfo(res.data);
+                }
+            });
+        }
+
+        function showMemberInfo(data) {
+            document.getElementById('memberInfo').style.display = 'block';
+            document.getElementById('displayName').innerText = data.nama;
+            document.getElementById('displayWA').innerText = data.wa;
+            document.getElementById('displayStamp').innerText = data.stamp;
+
+            let rewardAlert = document.getElementById('rewardAlert');
+            let rewardType = document.getElementById('rewardType');
+            let btnAdd = document.getElementById('btnAddStamp');
+
+            rewardAlert.style.display = 'none';
+            btnAdd.style.display = 'block';
+
+            // Logika Reward Klikka Photobooth
+            if (data.stamp == 3) {
+                rewardType.innerText = "Free 1 Cetak";
+                rewardAlert.style.display = 'block';
+            } else if (data.stamp == 5) {
+                rewardType.innerText = "Free 1 Sesi";
+                rewardAlert.style.display = 'block';
+            } else if (data.stamp == 7) {
+                rewardType.innerText = "Free Album Klikka";
+                rewardAlert.style.display = 'block';
+            } else if (data.stamp >= 8) {
+                rewardType.innerText = "MEMBER VIP!";
+                rewardAlert.style.display = 'block';
+                rewardAlert.style.background = '#4CAF50';
+                rewardAlert.style.color = '#fff';
+                btnAdd.style.display = 'none'; // Mentok di 8
+            }
+        }
+
+        function resetScanner() {
+            document.getElementById('registerForm').style.display = 'none';
+            document.getElementById('memberInfo').style.display = 'none';
+            document.getElementById('inputNama').value = '';
+            document.getElementById('inputWA').value = '';
+            startScanner();
+        }
+
+        function fetchData(payload, callback) {
+            fetch(API_URL, {
+                method: "POST",
+                headers: { "Content-Type": "text/plain;charset=utf-8" },
+                body: JSON.stringify(payload)
+            })
+            .then(response => response.json())
+            .then(data => callback(data))
+            .catch(error => {
+                alert("Gagal terhubung ke database. Cek koneksi internet.");
+                document.getElementById('loadingText').style.display = 'none';
+                resetScanner();
+            });
+        }
+
+        // Auto-start kamera
+        window.onload = startScanner;
+    </script>
+</body>
+</html>
